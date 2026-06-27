@@ -19,6 +19,7 @@
             border: 2px solid #333;
             border-radius: 8px;
             background-color: #1a1a1a;
+            cursor: default;
         }
     </style>
 </head>
@@ -55,19 +56,31 @@
                             
                             <select id="speedSelect" class="form-select form-select-sm w-auto mx-2 bg-dark text-light border-secondary">
                                 <option value="1">1x Speed</option>
-                                <option value="1.5">5x Speed</option>
-                                <option value="2.0" selected>15x Speed</option>
-                                <option value="3.0">30x Speed</option>
-                                <option value="6.0">60x Speed</option>
+                                <option value="5">5x Speed</option>
+                                <option value="15" selected>15x Speed</option>
+                                <option value="30">30x Speed</option>
+                                <option value="60">60x Speed</option>
                             </select>
                             
                             <button id="playBtn" class="btn btn-success btn-sm px-4">Play</button>
+                        </div>
+                        <div class="mt-2 text-end">
+                            <button id="resetViewBtn" class="btn btn-outline-light btn-sm">⟲ Reset View</button>
                         </div>
                     </div>
                 </div>
                 <div class="form-check form-switch mb-2">
                     <input class="form-check-input" type="checkbox" id="showBots" checked>
                     <label class="form-check-label">Show Bots</label>
+                </div>
+                <!--Heatmap-->
+                <div class="mb-3 mt-4">
+                    <label class="form-label text-warning fw-bold">Analytics Overlays</label>
+                    <select id="heatmapSelect" class="form-select bg-dark text-light border-warning">
+                        <option value="none">None (Clean Map)</option>
+                        <option value="kills">Kill / Death Zones</option>
+                        <option value="traffic">High Traffic Areas</option>
+                    </select>
                 </div>
             </div>
 

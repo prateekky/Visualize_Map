@@ -21,6 +21,41 @@ let isPlaying = false;
 let animationId = null;
 
 // ==========================================
+// Zoom & Pan State
+// ==========================================
+let zoom = 1;
+let panX = 0;
+let panY = 0;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 8;
+ 
+// Drag tracking
+let isDragging = false;
+let dragStartX = 0;
+let dragStartY = 0;
+let panStartX = 0;
+let panStartY = 0;
+ 
+function resetView() {
+    zoom = 1;
+    panX = 0;
+    panY = 0;
+    draw();
+}
+ 
+// Clamps pan so the map never drifts off-screen
+function clampPan() {
+    const scaledSize = 1024 * zoom;
+    // Maximum pan is the overflow beyond the canvas edge
+    const maxPanX = Math.max(0, (scaledSize - canvas.width) / 2);
+    const maxPanY = Math.max(0, (scaledSize - canvas.height) / 2);
+    panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
+    panY = Math.max(-maxPanY, Math.min(maxPanY, panY));
+}
+ 
+
+
+// ==========================================
 // 1. Math: World to Minimap Pixels
 // ==========================================
 function worldToPixels(x, z, mapConfig) {
@@ -32,7 +67,7 @@ function worldToPixels(x, z, mapConfig) {
     };
 }
 
-// FIX 4: drawMarker was called throughout draw() but never defined — added it here
+// drawMarker was called throughout draw()
 function drawMarker(px, py, color, radius) {
     ctx.beginPath();
     ctx.arc(px, py, radius, 0, Math.PI * 2);
@@ -44,13 +79,13 @@ function drawMarker(px, py, color, radius) {
 // 2. Data Fetching
 // ==========================================
 async function loadIndex() {
-    const res = await fetch("http://localhost:8000/api/matches"); // Update if your API URL is different
+    const res = await fetch("/api/matches"); // Update if your API URL is different
     allMatches = await res.json();
     populateMatchDropdown();
 }
 
 async function loadMatch(matchId) {
-    const res = await fetch(`http://localhost:8000/api/match/${matchId}`);
+    const res = await fetch(`/api/match/${matchId}`);
     currentMatchData = await res.json();
     
     // Find min and max time for the slider
@@ -77,11 +112,23 @@ async function loadMatch(matchId) {
 // ==========================================
 function draw() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Apply zoom + pan transform around the canvas center
+    ctx.save();
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    ctx.translate(cx + panX, cy + panY);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-cx, -cy);
+
     if (mapImage.complete) {
         ctx.drawImage(mapImage, 0, 0, 1024, 1024);
     }
 
-    if (!currentMatchData) return;
+    if (!currentMatchData){
+        ctx.restore();
+        return;
+    }
 
     const showBots = document.getElementById("showBots").checked;
     const config = MAP_CONFIGS[currentMap];
@@ -116,6 +163,47 @@ function draw() {
         });
         ctx.stroke();
 
+        const heatmapMode = document.getElementById("heatmapSelect").value;
+
+        if (heatmapMode !== "none" && currentMatchData) {
+            // Use a blend mode that makes overlapping colors brighter
+            ctx.globalCompositeOperation = "screen"; 
+
+            currentMatchData.players.forEach(player => {
+                player.events.forEach(ev => {
+                    let drawHeat = false;
+                    let heatColor = "";
+
+                    if (heatmapMode === "kills" && (ev.event === "Kill" || ev.event === "Killed" || ev.event === "BotKill" || ev.event === "KilledByStorm")) {
+                        drawHeat = true;
+                        heatColor = "rgba(255, 0, 0, 0.15)"; // Red for deaths/kills
+                    } 
+                    else if (heatmapMode === "traffic") {
+                        drawHeat = true;
+                        heatColor = "rgba(0, 150, 255, 0.05)"; // Blue for movement traffic
+                    }
+
+                    if (drawHeat) {
+                        const coords = worldToPixels(ev.x, ev.z, MAP_CONFIGS[currentMap]);
+                        
+                        // Draw a soft radial gradient (looks like a heat glow)
+                        const radius = 30;
+                        const gradient = ctx.createRadialGradient(coords.px, coords.py, 0, coords.px, coords.py, radius);
+                        gradient.addColorStop(0, heatColor);
+                        gradient.addColorStop(1, "rgba(0,0,0,0)"); // fade to transparent
+                        
+                        ctx.beginPath();
+                        ctx.arc(coords.px, coords.py, radius, 0, Math.PI * 2);
+                        ctx.fillStyle = gradient;
+                        ctx.fill();
+                    }
+                });
+            });
+            
+            // Reset blend mode back to normal for the next frame
+            ctx.globalCompositeOperation = "source-over";
+        }
+
         // 2. Smooth Interpolation for current position
         const prevEvent = pastEvents[pastEvents.length - 1];
         const nextEvent = player.events.find(e => e.time > currentTime);
@@ -143,6 +231,8 @@ function draw() {
             player.is_bot ? 3 : 5
         );
     });
+
+    ctx.restore(); //End zoom/pan transform
 
     // Update time display smoothly
     const elapsedSeconds = Math.floor((currentTime - minTime)/1000);
@@ -247,6 +337,83 @@ function populateMatchDropdown() {
         select.appendChild(opt);
     });
 }
+
+// ==========================================
+// 6. Zoom & Pan Event Listeners
+// ==========================================
+ 
+// Scroll-wheel zoom — zooms toward the cursor position
+canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+ 
+    const rect = canvas.getBoundingClientRect();
+    // CSS pixel position of cursor relative to canvas element
+    const cssX = e.clientX - rect.left;
+    const cssY = e.clientY - rect.top;
+ 
+    // Scale from CSS pixels to canvas pixels (canvas may be displayed smaller)
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const mouseCanvasX = cssX * scaleX;
+    const mouseCanvasY = cssY * scaleY;
+ 
+    const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9;
+    const newZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * zoomFactor));
+ 
+    if (newZoom === zoom) return;
+ 
+    // Adjust pan so the point under the cursor stays fixed
+    // Formula: newPan = mousePos - (mousePos - oldPan) * (newZoom / oldZoom)
+    const cx = canvas.width / 2;
+    const cy = canvas.height / 2;
+    panX = mouseCanvasX - cx - (mouseCanvasX - cx - panX) * (newZoom / zoom);
+    panY = mouseCanvasY - cy - (mouseCanvasY - cy - panY) * (newZoom / zoom);
+ 
+    zoom = newZoom;
+    clampPan();
+    draw();
+}, { passive: false });
+ 
+// Drag-to-pan
+canvas.addEventListener("mousedown", (e) => {
+    isDragging = true;
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+    panStartX = panX;
+    panStartY = panY;
+    canvas.style.cursor = "grabbing";
+});
+ 
+window.addEventListener("mousemove", (e) => {
+    if (!isDragging) return;
+ 
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+ 
+    const dx = (e.clientX - dragStartX) * scaleX;
+    const dy = (e.clientY - dragStartY) * scaleY;
+ 
+    panX = panStartX + dx;
+    panY = panStartY + dy;
+    clampPan();
+    draw();
+});
+ 
+window.addEventListener("mouseup", () => {
+    isDragging = false;
+    canvas.style.cursor = zoom > 1 ? "grab" : "default";
+});
+ 
+// Reset View button
+document.getElementById("resetViewBtn").addEventListener("click", () => {
+    resetView();
+    canvas.style.cursor = "default";
+});
+
+
+//Add an event listener to trigger redraws
+document.getElementById("heatmapSelect").addEventListener("change", draw);
 
 // Initialize
 mapImage.src = MAP_CONFIGS[currentMap].image;
