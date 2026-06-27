@@ -1,5 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 import json
 from pathlib import Path
 
@@ -30,3 +32,17 @@ def get_match_data(match_id: str):
     
     with open(match_file, "r") as f:
         return json.load(f)
+    
+# --- SERVE FRONTEND ---
+# Serve minimaps folder
+app.mount("/minimaps", StaticFiles(directory="minimaps"), name="minimaps")
+
+# Serve app.js
+@app.get("/app.js")
+def get_js():
+    return FileResponse("app.js")
+
+# Serve index.html at root URL
+@app.get("/")
+def get_index():
+    return FileResponse("index.html")
